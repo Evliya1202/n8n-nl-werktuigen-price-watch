@@ -48,11 +48,15 @@ test('Graph, node references, IDs, both IF ports and reachability', () => {
   assert.deepEqual(edges('Scheduled delivery?', 1), ['Preview only']);
 });
 
-test('Public files, clean .gitignore, and zero embedded credentials or personal addresses', () => {
+test('Public files, clean .gitignore, isolated WATCH_NL_* variables, and zero embedded secrets', () => {
   const allowed = ['.gitignore', 'LICENSE', 'README.md', 'PUBLISH_KIT.md', file, 'test'];
   for (const f of readdirSync(root)) assert.ok(allowed.includes(f) || f === '.git', 'Unexpected entry ' + f);
   assert.deepEqual(readdirSync(join(root, 'test')), ['verify_workflow.mjs']);
   assert.ok(read('.gitignore').includes('!' + file), '.gitignore must unignore ' + file);
+  assert.equal(node('Send to Slack').parameters.channelId.value, '={{ $vars.WATCH_NL_SLACK_CHANNEL }}');
+  assert.equal(node('Send by email').parameters.fromEmail, '={{ $vars.WATCH_NL_FROM }}');
+  assert.equal(node('Send by email').parameters.toEmail, '={{ $vars.WATCH_NL_TO }}');
+  assert.equal(node('POST report').parameters.url, '={{ $vars.WATCH_NL_WEBHOOK_URL }}');
   const secrets = [
     /apify_api_[a-z0-9_-]{10,}/i, /(?:ghp_|github_pat_|xox[baprs]-|sk-)[a-z0-9_-]{14,}/i,
     /\bbearer\s+[a-zA-Z0-9._~-]{12,}/i, /hooks\.slack\.com\/services\/[a-z0-9/]+/i,
@@ -196,10 +200,19 @@ test('Confirmed EUR fixed-price drop computes cents and percentage accurately', 
   assert.equal(r.result.drops[0].decreaseEur, 2000);
   assert.equal(r.result.drops[0].countryCode, 'FR');
 });
-test('Unsupported category or pricingFilter blocks paid Start NL', () => {
-  for (const edit of [s => s.replace('excavators', 'bad_cat'), s => s.replace('fixed_price_only', 'bad_filter')]) {
+test('All-null price batch aborts and preserves previous baseline', () => {
+  const trace = [];
+  assert.throws(() => week({ rows: [nlRow({ priceEur: null })], trace }), /zero priced/);
+  assert.ok(!trace.includes('Save on schedule'));
+});
+test('Unsupported category, pricingFilter, or non-boolean includeDetails blocks paid Start NL', () => {
+  for (const edit of [
+    s => s.replace('excavators', 'bad_cat'),
+    s => s.replace('fixed_price_only', 'bad_filter'),
+    s => s.replace('"includeDetails": true', '"includeDetails": "true"')
+  ]) {
     const trace = [];
-    assert.throws(() => run({ trace, edit }), /Invalid/);
+    assert.throws(() => run({ trace, edit }), /Invalid|includeDetails/);
     assert.ok(!trace.includes('Start NL'));
   }
 });
