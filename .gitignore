@@ -1,0 +1,25 @@
+# Local settings, credentials and histories
+.env
+.env.*
+*.pem
+*.key
+*.p12
+.n8n/
+.apify/
+credentials*
+secrets*
+*.sqlite*
+*.log
+# Only the clean, reviewed template belongs in Git
+*.json
+!workflow-nl-werktuigen-price-watch.json
+snapshots/
+datasets/
+exports/
+*.csv
+*.zip
+node_modules/
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

@@ -1,0 +1,668 @@
+{
+  "name": "Monitor Werktuigen.nl used machinery prices with Apify",
+  "nodes": [
+    {
+      "name": "Guide",
+      "id": "c097b790-5152-5d0e-8fd0-2e61a6f66b70",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -610,
+        -100
+      ],
+      "parameters": {
+        "width": 560,
+        "height": 860,
+        "color": 1,
+        "content": "## Werktuigen.nl weekly machinery price watch\n\n### How it works\n\nTrack fixed-price used equipment on Werktuigen.nl (cross-border European stock across NL, DE, BE, FR, AT and more; 17 supported categories, default excavators). A confirmed drop requires two positive EUR fixed prices, matching VAT treatment and used condition. Auction bids, VAT shifts and hour-meter rollbacks go to manual review.\n\n### Setup\n\n1. Create a Header Auth credential with name **Authorization** and value **Bearer <APIFY_TOKEN>**. Select it on Start NL, Poll NL and Read NL.\n2. Run **Manual preview** once and inspect **Build brief**. The template is free; Apify charges per result ($0.0135 for 5 items on Starter, $0 start fee).\n3. Optionally enable Slack, email or webhook delivery and publish for Mondays at 08:00 Europe/Amsterdam. Manual previews never save snapshots or send alerts.\n\nA lost response can leave a paid run active. Check Apify Runs before starting again."
+      }
+    },
+    {
+      "name": "Step 1",
+      "id": "e5de8f54-4177-54b9-8b2d-127186d50e74",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        -40
+      ],
+      "parameters": {
+        "width": 560,
+        "height": 820,
+        "color": 7,
+        "content": "## 1. Set Werktuigen.nl category\nChoose one of 17 categories (default `excavators`), `pricingFilter` (default `fixed_price_only`), and `maxItems` (1–200). Invalid settings stop before any paid run."
+      }
+    },
+    {
+      "name": "Step 2",
+      "id": "90ec9aa5-4114-5d5c-8223-ae0a6630d3d7",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        600,
+        -40
+      ],
+      "parameters": {
+        "width": 1120,
+        "height": 820,
+        "color": 7,
+        "content": "## 2. Fetch Werktuigen.nl safely\nStart once at 512 MB. Poll the same run ID up to 40 times. Stop on errors and read the full dataset only after success."
+      }
+    },
+    {
+      "name": "Step 3",
+      "id": "90465cdc-f92f-5293-8c74-ee367901c3e5",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1760,
+        -40
+      ],
+      "parameters": {
+        "width": 1460,
+        "height": 820,
+        "color": 7,
+        "content": "## 3. Separate true drops from noise\nCompare EUR cents on matching `listingId`. Route VAT changes, auction bids and hour-meter rollbacks to manual review. Enable only the outputs you want."
+      }
+    },
+    {
+      "name": "Manual preview",
+      "id": "99a8023a-d989-55e9-8862-0c7d573b5c4f",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        80,
+        220
+      ],
+      "parameters": {}
+    },
+    {
+      "name": "Monday at 08h",
+      "id": "df7ba3ce-7d19-5f94-8d67-dc3b11b43445",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        80,
+        500
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "weeks",
+              "weeksInterval": 1,
+              "triggerAtDay": [
+                1
+              ],
+              "triggerAtHour": 8,
+              "triggerAtMinute": 0
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "Watch settings",
+      "id": "53ddde3a-9af4-5b82-8409-a21225937741",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        340,
+        320
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "// Edit category, pricingFilter and maxItems here. Manual previews also use paid Apify data.\nconst input = {\"category\": \"excavators\", \"pricingFilter\": \"fixed_price_only\", \"maxItems\": 5, \"includeDetails\": true};\nif (!Number.isInteger(input.maxItems) || input.maxItems < 1 || input.maxItems > 200) {\n  throw new Error('Choose 1 to 200 rows before starting. No Actor has started.');\n}\nconst allowedCategories = [\n  \"excavators\", \"all\", \"loaders\", \"forklifts\", \"pallet_trucks\", \"sheet_metal\",\n  \"welding_cutting\", \"cnc_machining\", \"industrial_robots\", \"automation_controls\",\n  \"conveyors_drives\", \"food_processing\", \"printing_machines\", \"plastics_processing\",\n  \"packaging_machines\", \"waste_recycling\", \"commercial_vehicles\"\n];\nconst allowedFilters = [\"all\", \"priced_only\", \"fixed_price_only\", \"auction_only\"];\nif (!allowedCategories.includes(input.category)) {\n  throw new Error('Invalid category setting. Choose one of the 17 supported Werktuigen.nl categories. No Actor has started.');\n}\nif (!allowedFilters.includes(input.pricingFilter)) {\n  throw new Error('Invalid pricingFilter setting. Choose all, priced_only, fixed_price_only or auction_only. No Actor has started.');\n}\nconst scheduled = ['production', 'trigger'].includes($execution.mode) && $('Monday at 08h').isExecuted;\nreturn [{ json: { input, scheduled, scope: JSON.stringify(input) } }];"
+      }
+    },
+    {
+      "name": "Start NL",
+      "id": "c5d8fc28-d4e8-5f37-814e-ccab3fe5fe21",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        680,
+        320
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apify.com/v2/actors/evliya~nl-werktuigen-scraper/runs?memory=512&timeout=600",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 30000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "response": {
+            "response": {
+              "responseFormat": "json",
+              "fullResponse": true
+            }
+          }
+        },
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($('Watch settings').first(0, 0).json.input) }}"
+      },
+      "retryOnFail": false,
+      "onError": "stopWorkflow"
+    },
+    {
+      "name": "Check NL",
+      "id": "70ecf4ef-4e34-5e51-81fa-c2356a5488d3",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        890,
+        320
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "// The only back edge comes from a read-only status request.\nconst responses = $input.all();\nconst { statusCode, body } = responses[0]?.json || {};\nconst start = $('Start NL').first(0, 0).json.body?.data;\nconst run = body?.data;\nconst validId = id => typeof id === 'string' && /^[a-zA-Z0-9_-]{1,100}$/.test(id);\nif (responses.length !== 1 || ![200, 201].includes(statusCode) || !validId(start?.id) || run?.id !== start.id) {\n  throw new Error('NL returned a missing or mismatched run ID. Inspect Apify before another start.');\n}\nfunction stop(reason) {\n  throw new Error('NL run ' + run.id + ': ' + reason + '. No restart. Check Apify before another execution.');\n}\nif (['FAILED', 'TIMED-OUT', 'ABORTED', 'TIMING-OUT', 'ABORTING'].includes(run.status)) stop(run.status);\nconst done = run.status === 'SUCCEEDED';\nif (!done && !['READY', 'RUNNING'].includes(run.status)) stop('unrecognized status');\nif (!done && $runIndex >= 40) stop('40 status checks reached');\nif (done && !validId(run.defaultDatasetId)) stop('missing dataset ID');\nreturn [{ json: { runId: run.id, done, datasetId: done ? run.defaultDatasetId : null } }];"
+      }
+    },
+    {
+      "name": "NL succeeded?",
+      "id": "c2d4c3ef-4b10-5f2d-8446-852c146db805",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1100,
+        320
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "4e3c6bbc-51a0-543c-8de5-85d92d396aed",
+              "leftValue": "={{ $json.done }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "name": "Wait NL 15s",
+      "id": "b4411e02-04dc-5928-89ba-09d3e927e02d",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        1100,
+        570
+      ],
+      "parameters": {
+        "resume": "timeInterval",
+        "amount": 15,
+        "unit": "seconds"
+      }
+    },
+    {
+      "name": "Poll NL",
+      "id": "cd5f0226-99fd-5235-815d-ed69c4d2402e",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        890,
+        570
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "=https://api.apify.com/v2/actor-runs/{{ $json.runId }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 30000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "response": {
+            "response": {
+              "responseFormat": "json",
+              "fullResponse": true
+            }
+          }
+        }
+      },
+      "retryOnFail": false,
+      "onError": "stopWorkflow"
+    },
+    {
+      "name": "Read NL",
+      "id": "2a3e364b-e440-5c50-8359-4b95f5c5df9e",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1310,
+        320
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "=https://api.apify.com/v2/datasets/{{ $json.datasetId }}/items?format=json&clean=false&limit=201",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 30000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "response": {
+            "response": {
+              "responseFormat": "json",
+              "fullResponse": true
+            }
+          }
+        }
+      },
+      "retryOnFail": false,
+      "onError": "stopWorkflow"
+    },
+    {
+      "name": "Validate NL",
+      "id": "c4eba961-3f91-56dd-8b59-6490def8c37d",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1520,
+        320
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "// Keep the HTTP response intact so a batch of listings never fans out into extra paid starts.\nconst packets = $input.all();\nconst { statusCode, body, headers } = packets[0]?.json || {};\nconst limit = $('Watch settings').first(0, 0).json.input.maxItems;\nconst total = Object.entries(headers || {}).find(([key]) => key.toLowerCase() === 'x-apify-pagination-total')?.[1];\nif (packets.length !== 1 || statusCode !== 200 || !Array.isArray(body) || !body.length ||\n    body.length > limit || (total != null && String(total) !== String(body.length))) {\n  throw new Error('NL dataset empty, split, truncated or over limit. Previous snapshot retained.');\n}\nconst seen = new Set();\nconst short = (v, n = 80) => typeof v === 'string' ? v.replace(/[\\u0000-\\u001f\\u007f<>@|*_`~]/g, ' ').replace(/\\s+/g, ' ').trim().slice(0, n) : '';\nconst norm = v => typeof v === 'string' ? v.trim().toLowerCase() : '';\nconst positive = v => Number.isFinite(v) && v > 0 && Number.isSafeInteger(Math.round(v * 100)) && Math.round(v * 100) > 0;\nconst rows = body.map(r => {\n  const id = typeof r?.listingId === 'string' || Number.isSafeInteger(r?.listingId) ? String(r.listingId).trim() : '';\n  if (!/^[A-Za-z0-9_-]{1,80}$/.test(id) || seen.has(id)) throw new Error('NL missing, invalid or duplicate listingId.');\n  seen.add(id);\n  const currencyOK = [r.currency, r.priceCurrency, r.currencyCode].every(v => v === undefined || norm(v) === 'eur');\n  const flagsOK = [r.isAuction, r.priceOnRequest].every(v => v === undefined || v === false);\n  const price = positive(r.priceEur) ? Math.round(r.priceEur * 100) / 100 : null;\n  const url = typeof r.sourceUrl === 'string' ? r.sourceUrl.split(/[?#]/)[0] : '';\n  return {\n    key: 'NL:' + id, listingId: id,\n    title: short(r.title) || short([r.brand, r.model].filter(v => typeof v === 'string').join(' ')) || id,\n    priceEur: price, currency: currencyOK ? 'EUR' : null,\n    pricingTypeEn: flagsOK ? norm(r.pricingTypeEn) : 'non_fixed_or_unknown',\n    vatExcluded: typeof r.vatExcluded === 'boolean' ? r.vatExcluded : null,\n    conditionEn: norm(r.conditionEn),\n    operatingHours: Number.isFinite(r.operatingHours) && r.operatingHours >= 0 ? r.operatingHours : null,\n    year: Number.isInteger(r.year) && r.year > 0 ? r.year : null,\n    countryCode: typeof r.countryCode === 'string' && /^[A-Z]{2}$/.test(r.countryCode) ? r.countryCode : null,\n    sourceUrl: /^https:\\/\\/(?:www\\.)?werktuigen\\.nl\\/[A-Za-z0-9%./+_(),:=-]+$/i.test(url) && url.length <= 400 ? url : null,\n  };\n});\nreturn [{ json: { rows } }];"
+      }
+    },
+    {
+      "name": "Compare samples",
+      "id": "7aa64716-9211-5cb6-8ecc-f6691f18eac3",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1830,
+        320
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "// Compare consecutive complete Werktuigen.nl samples for this exact search scope.\nconst cfg = $('Watch settings').first(0, 0).json;\nconst rows = $input.first().json.rows;\nconst stored = $getWorkflowStaticData('global').weekly;\nconst prior = stored?.scope === cfg.scope ? stored : null;\nconst before = new Map((prior?.rows || []).map(r => [r.key, r]));\nconst drops = [], review = [], newlySeen = [];\nconst usable = x => Number.isFinite(x) && x > 0;\nconst cents = x => Math.round(x * 100);\nfor (const row of rows) {\n  const prev = before.get(row.key);\n  if (!prev) { newlySeen.push(row); continue; }\n  before.delete(row.key);\n  const pair = [prev, row];\n  const hasPrices = pair.every(x => usable(x.priceEur));\n  const lower = hasPrices && cents(row.priceEur) < cents(prev.priceEur);\n  const reasons = [];\n  if (!hasPrices) reasons.push('missing or invalid price');\n  if (prev.currency !== row.currency || (lower && row.currency !== 'EUR')) reasons.push('currency changed or unclear');\n  if (prev.vatExcluded !== row.vatExcluded || (lower && typeof row.vatExcluded !== 'boolean')) reasons.push('VAT changed or unknown');\n  if (prev.conditionEn !== row.conditionEn || (lower && row.conditionEn !== 'used')) reasons.push('condition changed or not confirmed used');\n  if (prev.pricingTypeEn !== row.pricingTypeEn || (lower && row.pricingTypeEn !== 'fixed_price')) reasons.push('auction or fixed price unconfirmed');\n  if (pair.every(x => Number.isFinite(x.operatingHours)) && row.operatingHours < prev.operatingHours) reasons.push('hour meter decreased');\n  const item = { ...row, previousPriceEur: prev.priceEur, previousVatExcluded: prev.vatExcluded, previousConditionEn: prev.conditionEn, previousPricingTypeEn: prev.pricingTypeEn };\n  if (reasons.length) review.push({ ...item, reasons });\n  else if (lower) {\n    const saved = cents(prev.priceEur) - cents(row.priceEur);\n    drops.push({ ...item, decreaseEur: saved / 100, decreasePct: Math.round(saved * 10000 / cents(prev.priceEur)) / 100 });\n  }\n}\ndrops.sort((a, b) => b.decreasePct - a.decreasePct);\nconst capturedAt = new Date().toISOString();\nconst report = {\n  mode: cfg.scheduled ? 'scheduled' : 'preview', capturedAt, previousAt: prior?.capturedAt || null,\n  baseline: !prior, sampleSize: rows.length, category: cfg.input.category, pricingFilter: cfg.input.pricingFilter,\n  drops, review, newlySeen, notSeen: [...before.values()],\n};\nreturn [{ json: { report, snapshot: { capturedAt, scope: cfg.scope, rows } } }];"
+      }
+    },
+    {
+      "name": "Build brief",
+      "id": "36d29cc9-2aac-5a42-8286-f9844d8f6df3",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2040,
+        320
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const { report, snapshot } = $input.first().json;\nconst money = n => Number.isFinite(n) ? 'EUR ' + n.toFixed(2) : 'unknown';\nconst spot = r => r.key + ' ' + r.title + (r.countryCode ? ' [' + r.countryCode + ']' : '');\nconst pair = r => spot(r) + ' | ' + money(r.previousPriceEur) + ' → ' + money(r.priceEur);\nconst subject = 'Werktuigen.nl | ' + report.category + ' | ' + report.capturedAt.slice(0, 10) + ' | ' + report.drops.length + ' confirmed drops';\nconst groups = [\n  ['Confirmed drops', report.drops, r => pair(r) + ' (-' + r.decreasePct + '%, VAT excluded: ' + r.vatExcluded + ')'],\n  ['Manual review', report.review, r => pair(r) + ' | ' + r.reasons.join(', ')],\n  ['New to sample', report.newlySeen, r => spot(r) + ' | ' + money(r.priceEur)],\n  ['Not seen in sample', report.notSeen, spot],\n];\nconst lines = [subject, report.mode + ' · ' + report.sampleSize + ' rows · ' +\n  (report.baseline ? 'baseline only' : 'previous sample ' + report.previousAt),\n  'Absence from this sample does not prove a machine sold.'];\nfor (const [label, items, render] of groups) {\n  lines.push('', label + ' (' + items.length + ')');\n  let printed = 0, remaining = 720;\n  for (const r of items) {\n    const detail = render(r) + (r.sourceUrl ? '\\n' + r.sourceUrl : '');\n    if (detail.length > remaining) break;\n    lines.push(detail);\n    remaining -= detail.length + 1;\n    printed++;\n  }\n  if (printed < items.length) lines.push('+' + (items.length - printed) + ' more in report');\n}\nreturn [{ json: { subject, text: lines.join('\\n'), report, snapshot } }];"
+      }
+    },
+    {
+      "name": "Save on schedule",
+      "id": "b4ca3600-cdeb-56d0-8301-b66dc34bbb3c",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2250,
+        320
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const { report, snapshot, subject, text } = $input.first().json;\nconst scheduled = $('Watch settings').first(0, 0).json.scheduled === true;\nif (scheduled && report.mode === 'scheduled') {\n  // Only successful production executions persist the replacement.\n  $getWorkflowStaticData('global').weekly = snapshot;\n}\nreturn [{ json: { scheduled, subject, text, report } }];"
+      }
+    },
+    {
+      "name": "Scheduled delivery?",
+      "id": "fcc98831-426c-51ad-899a-d7b822992390",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2460,
+        320
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "a5342584-7dc9-5f86-87d9-6690c541ad43",
+              "leftValue": "={{ $json.scheduled }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "name": "Preview only",
+      "id": "e61923b6-b0d3-53a8-8221-c088b7256bb8",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        2690,
+        620
+      ],
+      "parameters": {}
+    },
+    {
+      "name": "Send to Slack",
+      "id": "8987eec7-7f3e-5df5-861a-7e475f3cd1ea",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.3,
+      "position": [
+        2960,
+        140
+      ],
+      "parameters": {
+        "authentication": "accessToken",
+        "resource": "message",
+        "operation": "post",
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "={{ $vars.WATCH_SLACK_CHANNEL }}",
+          "mode": "id"
+        },
+        "messageType": "text",
+        "text": "={{ $json.text }}",
+        "otherOptions": {
+          "includeLinkToWorkflow": false,
+          "unfurl_links": false,
+          "unfurl_media": false,
+          "mrkdwn": false,
+          "link_names": false
+        }
+      },
+      "disabled": true,
+      "retryOnFail": false,
+      "onError": "stopWorkflow"
+    },
+    {
+      "name": "Send by email",
+      "id": "663bca83-18b1-5622-8273-4662f9a187eb",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        2960,
+        350
+      ],
+      "parameters": {
+        "operation": "send",
+        "fromEmail": "={{ $vars.WATCH_FROM }}",
+        "toEmail": "={{ $vars.WATCH_TO }}",
+        "subject": "={{ $json.subject }}",
+        "emailFormat": "text",
+        "text": "={{ $json.text }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "disabled": true,
+      "retryOnFail": false,
+      "onError": "stopWorkflow"
+    },
+    {
+      "name": "POST report",
+      "id": "407dc4dd-9716-5c4d-8423-0dbed146eab2",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2960,
+        560
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $vars.WATCH_WEBHOOK_URL }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 30000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "response": {
+            "response": {
+              "responseFormat": "text",
+              "fullResponse": true
+            }
+          }
+        },
+        "sendBody": true,
+        "contentType": "json",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.report) }}"
+      },
+      "retryOnFail": false,
+      "onError": "stopWorkflow",
+      "disabled": true
+    }
+  ],
+  "connections": {
+    "Manual preview": {
+      "main": [
+        [
+          {
+            "node": "Watch settings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Monday at 08h": {
+      "main": [
+        [
+          {
+            "node": "Watch settings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Watch settings": {
+      "main": [
+        [
+          {
+            "node": "Start NL",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Start NL": {
+      "main": [
+        [
+          {
+            "node": "Check NL",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check NL": {
+      "main": [
+        [
+          {
+            "node": "NL succeeded?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "NL succeeded?": {
+      "main": [
+        [
+          {
+            "node": "Read NL",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Wait NL 15s",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read NL": {
+      "main": [
+        [
+          {
+            "node": "Validate NL",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait NL 15s": {
+      "main": [
+        [
+          {
+            "node": "Poll NL",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Poll NL": {
+      "main": [
+        [
+          {
+            "node": "Check NL",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate NL": {
+      "main": [
+        [
+          {
+            "node": "Compare samples",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Compare samples": {
+      "main": [
+        [
+          {
+            "node": "Build brief",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build brief": {
+      "main": [
+        [
+          {
+            "node": "Save on schedule",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save on schedule": {
+      "main": [
+        [
+          {
+            "node": "Scheduled delivery?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Scheduled delivery?": {
+      "main": [
+        [
+          {
+            "node": "Send to Slack",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Send by email",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "POST report",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Preview only",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Europe/Amsterdam"
+  }
+}
