@@ -8,6 +8,21 @@ An auction bid or VAT switch can fake a huge discount. This workflow compares po
 
 [Workflow JSON](./workflow-nl-werktuigen-price-watch.json) · [Official 5-item example](https://apify.com/evliya/nl-werktuigen-scraper/examples/nl-werktuigen-scraper-task) · [Publication kit](./PUBLISH_KIT.md) · [Offline checks](./test/verify_workflow.mjs)
 
+## Example: Turning 6 wheeled excavators into 1 shortlist match (no login needed)
+
+Real Werktuigen.nl listings captured on 26 December 2026 (fixed-price, VAT-excluded, with disclosed year and hours; prices and availability change). Suppose a cross-border buyer brief asks for **used wheeled excavators · ≤ €16,000 ex-VAT · year ≥ 2000 · ≤ 12,000 hours**:
+
+| Machine | Year | Hours | Asking price | Country | Brief check |
+| --- | ---: | ---: | ---: | --- | --- |
+| **JCB JS130W** | **2001** | **11,000** | **€16,000 ex-VAT** | France | **Match — ready to verify** |
+| ZEPPELIN ZM 12 C | 1995 | 11,440 | €13,900 ex-VAT | Germany | Excluded (year < 2000) |
+| O&K MH 4PLUS | 1995 | 7,760 | €14,000 ex-VAT | France | Excluded (year < 2000) |
+| LIEBHERR A 316 | 2010 | 20,000 | €27,900 ex-VAT | Germany | Excluded (price & hours) |
+| HITACHI ZX210 W-3 S | 2008 | 10,115 | €32,500 ex-VAT | Germany | Excluded (price > €16,000) |
+| CATERPILLAR M313D 4x4 | 2010 | 8,688 | €35,900 ex-VAT | Germany | Excluded (price > €16,000) |
+
+> *Why missing fields matter:* A 7th wheeled excavator in the same sample (*Atlas 1404 M*, 2001, €15,000, Romania) had blank operating hours and blank VAT status—keeping unknowns out of automated passes prevents missing values from being misread as zero hours. Always confirm live availability and condition on the source listing.
+
 ## Start in three steps
 
 1. **Import & connect.** Download [workflow-nl-werktuigen-price-watch.json](./workflow-nl-werktuigen-price-watch.json) and choose **… → Import from File** in n8n. Create one **Header Auth** credential with name `Authorization` and value `Bearer <APIFY_TOKEN>`. Select it on **Start NL**, **Poll NL**, and **Read NL**.
