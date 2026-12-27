@@ -182,27 +182,142 @@ test('Five-row batch stays in one HTTP response and strips untrusted fields/URLs
   assert.doesNotMatch(JSON.stringify([badUrl.stored, badUrl.brief]), /PRIVATE_LEAK|evil\.example/);
 });
 
-test('Terminal failure, 40-poll cap and bad dataset stop without saving or restarting', () => {
+test('Terminal failure, 40-poll cap and invalid dataset stop without saving or restarting', () => {
   for (const st of ['FAILED', 'ABORTED', 'TIMED-OUT']) {
     const trace = [];
     assert.throws(() => week({ statuses: [st], trace }), /No restart/);
     assert.equal(trace.filter(x => x === 'Start ' + S).length, 1);
   }
   assert.throws(() => week({ statuses: ['RUNNING'] }), /40 status/);
-  for (const bad of [[], [base.rows[0], base.rows[0]], [{ ...base.rows[0], listingId: null }]]) {
+  for (const bad of [[], [{ ...base.rows[0], listingId: null }]]) {
     assert.throws(() => week({ rows: bad }), /dataset|estateId|listingId/);
   }
 });
 
-test('Confirmed EUR fixed-price drop computes cents and percentage accurately', () => {
+test('Exact duplicate listingId deduplicates without aborting; conflicting duplicate routes to review and preserves baseline', () => {
+  const exactDup = week({ rows: [nlRow({ priceEur: 21500 }), nlRow({ priceEur: 21500 })] });
+  assert.equal(exactDup.result.drops.length, 1);
+  assert.deepEqual(exactDup.result.duplicateIdsSkipped, ['23486077']);
+  assert.equal(exactDup.stored.weekly.rows.length, 1);
+
+  const conflictWithOther = week({
+    rows: [nlRow({ priceEur: 21500 }), nlRow({ priceEur: 19000 }), nlRow({ listingId: '99999999', priceEur: 16000 })],
+  });
+  assert.equal(conflictWithOther.result.drops.length, 0);
+  assert.equal(conflictWithOther.result.review.length, 1);
+  assert.match(conflictWithOther.result.review[0].reasons.join(' '), /conflicting/);
+  assert.deepEqual(conflictWithOther.result.conflictingDuplicateIds, ['23486077']);
+  const preserved = conflictWithOther.stored.weekly.rows.find(r => r.listingId === '23486077');
+  assert.equal(preserved.priceEur, 23500);
+
+  const allConflicting = [];
+  assert.throws(() => week({ rows: [nlRow({ priceEur: 21500 }), nlRow({ priceEur: 19000 })], trace: allConflicting }), /zero unambiguous priced/);
+  assert.ok(!allConflicting.includes('Save on schedule'));
+});
+
+test('Confirmed EUR fixed-price drop computes cents, period-scoped dropKey, report idempotencyKey and stays quiet after baseline saves', () => {
   const r = week(changed);
   assert.equal(r.result.drops.length, 1);
   assert.equal(r.result.drops[0].decreaseEur, 2000);
   assert.equal(r.result.drops[0].countryCode, 'FR');
+  assert.equal(r.result.drops[0].procurementSpecsComplete, true);
+  assert.equal(r.result.drops[0].priceTransition, '2350000->2150000');
+  assert.equal(r.result.drops[0].dropKey, 'NL:23486077|from:' + baseline.result.capturedAt + '|2350000->2150000');
+  assert.match(r.result.idempotencyKey, /^NL:report:[0-9a-f]{32}$/);
+  const replaySaved = run({ stored: r.stored, ...changed });
+  assert.equal(replaySaved.result.drops.length, 0);
+  const replayOld = week(changed);
+  assert.equal(replayOld.result.idempotencyKey, r.result.idempotencyKey);
+  assert.equal(replayOld.result.drops[0].dropKey, r.result.drops[0].dropKey);
+});
+
+test('Equal-price drops (AAA, BBB: 20,000 -> 18,000) in swapped row order keep identical drop order and report idempotencyKey', () => {
+  const rowA = nlRow({ listingId: 'AAA', title: 'Machine AAA', priceEur: 20000 });
+  const rowB = nlRow({ listingId: 'BBB', title: 'Machine BBB', priceEur: 20000 });
+  const prior = run({ rows: [rowA, rowB] });
+  const dropA = nlRow({ listingId: 'AAA', title: 'Machine AAA', priceEur: 18000 }); // -10%
+  const dropB = nlRow({ listingId: 'BBB', title: 'Machine BBB', priceEur: 18000 }); // -10%
+  const order1 = run({ stored: prior.stored, rows: [dropA, dropB] });
+  const order2 = run({ stored: prior.stored, rows: [dropB, dropA] });
+  assert.deepEqual(order1.result.drops.map(d => d.key), ['NL:AAA', 'NL:BBB']);
+  assert.deepEqual(order2.result.drops.map(d => d.key), ['NL:AAA', 'NL:BBB']);
+  assert.equal(order1.result.idempotencyKey, order2.result.idempotencyKey);
+});
+
+test('Zero-drop quiet run vs zero-drop VAT review (and distinct review reasons) produce distinct report idempotencyKeys', () => {
+  const quietRun = week({ rows: [nlRow({ priceEur: 23500 })] });
+  const vatReview = week({ rows: [nlRow({ priceEur: 19000, vatExcluded: false })] });
+  const hoursReview = week({ rows: [nlRow({ priceEur: 19000, operatingHours: 12000 })] });
+  assert.equal(quietRun.result.drops.length, 0);
+  assert.equal(quietRun.result.review.length, 0);
+  assert.equal(vatReview.result.drops.length, 0);
+  assert.equal(vatReview.result.review.length, 1);
+  assert.equal(hoursReview.result.drops.length, 0);
+  assert.equal(hoursReview.result.review.length, 1);
+  assert.notEqual(quietRun.result.idempotencyKey, vatReview.result.idempotencyKey);
+  assert.notEqual(vatReview.result.idempotencyKey, hoursReview.result.idempotencyKey);
+});
+
+test('Cross-period repeat of the same price drop gets a new dropKey and new report idempotencyKey', () => {
+  const w1 = structuredClone(baseline.stored);
+  w1.weekly.capturedAt = '2026-12-01T08:00:00.000Z';
+  const w2 = run({ stored: w1, rows: [nlRow({ priceEur: 21500 })] });
+  assert.equal(w2.result.drops.length, 1);
+
+  // Week 3: price returns to EUR 23,500 on a new baseline date
+  const w3Stored = run({ stored: w2.stored, rows: [nlRow({ priceEur: 23500 })] }).stored;
+  w3Stored.weekly.capturedAt = '2026-12-15T08:00:00.000Z';
+
+  // Week 4: price drops from EUR 23,500 to EUR 21,500 again -> must NOT be swallowed by Week 2 keys
+  const w4 = run({ stored: w3Stored, rows: [nlRow({ priceEur: 21500 })] });
+  assert.equal(w4.result.drops.length, 1);
+  assert.equal(w4.result.drops[0].priceTransition, w2.result.drops[0].priceTransition);
+  assert.notEqual(w4.result.drops[0].dropKey, w2.result.drops[0].dropKey);
+  assert.notEqual(w4.result.idempotencyKey, w2.result.idempotencyKey);
+});
+
+test('Same listingId and same price but different title or sourceUrl is treated as conflicting duplicate', () => {
+  const diffTitle = week({
+    rows: [
+      nlRow({ priceEur: 21500, title: 'Volvo EC210 BLC' }),
+      nlRow({ priceEur: 21500, title: 'JCB JS130W' }),
+      nlRow({ listingId: '99999999', priceEur: 16000 }),
+    ],
+  });
+  assert.equal(diffTitle.result.drops.length, 0);
+  assert.equal(diffTitle.result.review.length, 1);
+  assert.deepEqual(diffTitle.result.conflictingDuplicateIds, ['23486077']);
+  assert.equal(diffTitle.stored.weekly.rows.find(r => r.listingId === '23486077').priceEur, 23500);
+
+  const diffUrl = week({
+    rows: [
+      nlRow({ priceEur: 21500, sourceUrl: 'https://www.werktuigen.nl/volvo-ec210+blc/wt-234-86077' }),
+      nlRow({ priceEur: 21500, sourceUrl: 'https://www.werktuigen.nl/other-machine/wt-234-86077' }),
+      nlRow({ listingId: '99999999', priceEur: 16000 }),
+    ],
+  });
+  assert.equal(diffUrl.result.drops.length, 0);
+  assert.equal(diffUrl.result.review.length, 1);
+  assert.deepEqual(diffUrl.result.conflictingDuplicateIds, ['23486077']);
+  assert.equal(diffUrl.stored.weekly.rows.find(r => r.listingId === '23486077').priceEur, 23500);
+});
+
+test('Missing operating hours separates price-drop event from procurement eligibility; disappearing hours go to review', () => {
+  const priorNoHours = run({ rows: [nlRow({ operatingHours: null })] });
+  const dropNoHours = run({ stored: priorNoHours.stored, rows: [nlRow({ priceEur: 21500, operatingHours: null })] });
+  assert.equal(dropNoHours.result.drops.length, 1);
+  assert.deepEqual(dropNoHours.result.drops[0].missingSpecs, ['operatingHours']);
+  assert.equal(dropNoHours.result.drops[0].procurementSpecsComplete, false);
+  assert.match(dropNoHours.brief.text, /specs incomplete: missing operatingHours/);
+
+  const removedHours = week({ rows: [nlRow({ priceEur: 21500, operatingHours: null })] });
+  assert.equal(removedHours.result.drops.length, 0);
+  assert.equal(removedHours.result.review.length, 1);
+  assert.match(removedHours.result.review[0].reasons.join(' '), /operating hours removed/);
 });
 test('All-null price batch aborts and preserves previous baseline', () => {
   const trace = [];
-  assert.throws(() => week({ rows: [nlRow({ priceEur: null })], trace }), /zero priced/);
+  assert.throws(() => week({ rows: [nlRow({ priceEur: null })], trace }), /zero (?:unambiguous )?priced/);
   assert.ok(!trace.includes('Save on schedule'));
 });
 test('Unsupported category, pricingFilter, or non-boolean includeDetails blocks paid Start NL', () => {
@@ -224,10 +339,116 @@ test('Auction bid, VAT flip, and hour-meter rollback go to manual review', () =>
   }
 });
 
+test('Offline simulation of delivery-ok/save-fail, saved replay, and concurrent stale-baseline read yields 1 / 0 / 1 recorded drops', () => {
+  // Pure offline state simulation: recorded event counts are distinct from live notification delivery.
+  const staleBaselineSnapshot = structuredClone(baseline.stored);
+  const mockWebhookSeen = new Set();
+  const ingestReport = report => {
+    const firstTime = !mockWebhookSeen.has(report.idempotencyKey);
+    mockWebhookSeen.add(report.idempotencyKey);
+    return firstTime;
+  };
+
+  // 1. Initial drop against saved baseline -> 1 drop recorded
+  const firstRun = run({ stored: staleBaselineSnapshot, ...changed });
+  const savedAfterFirst = firstRun.stored;
+  const acceptedFirst = ingestReport(firstRun.result);
+
+  // 2. Replay after new baseline successfully saved -> 0 drops recorded
+  const replaySaved = run({ stored: savedAfterFirst, ...changed });
+
+  // 3. Retry after save failure OR concurrent run reading stale old baseline -> 1 drop recorded again,
+  //    carrying the identical idempotencyKey and period-scoped dropKey so a webhook receiver can deduplicate.
+  const replayStale = run({ stored: staleBaselineSnapshot, ...changed });
+  const acceptedStale = ingestReport(replayStale.result);
+
+  assert.deepEqual(
+    [firstRun.result.drops.length, replaySaved.result.drops.length, replayStale.result.drops.length],
+    [1, 0, 1]
+  );
+  assert.equal(replayStale.result.idempotencyKey, firstRun.result.idempotencyKey);
+  assert.equal(replayStale.result.drops[0].dropKey, firstRun.result.drops[0].dropKey);
+  assert.equal(acceptedFirst, true);
+  assert.equal(acceptedStale, false);
+  assert.equal(mockWebhookSeen.size, 1);
+});
+
+test('Channel payload boundaries: POST report sends full JSON keys; Slack and email receive plain text only', () => {
+  const r = week(changed);
+  assert.equal(node('POST report').parameters.jsonBody, '={{ JSON.stringify($json.report) }}');
+  assert.equal(node('Send to Slack').parameters.text, '={{ $json.text }}');
+  assert.equal(node('Send by email').parameters.subject, '={{ $json.subject }}');
+  assert.equal(node('Send by email').parameters.text, '={{ $json.text }}');
+
+  const webhookPayload = JSON.parse(JSON.stringify(r.result));
+  assert.ok(webhookPayload.idempotencyKey);
+  assert.ok(webhookPayload.drops[0].dropKey);
+  assert.ok(Array.isArray(webhookPayload.drops[0].missingSpecs));
+  assert.equal(typeof webhookPayload.drops[0].procurementSpecsComplete, 'boolean');
+  assert.ok(Array.isArray(webhookPayload.review));
+  assert.ok(Array.isArray(webhookPayload.duplicateIdsSkipped));
+  assert.ok(Array.isArray(webhookPayload.conflictingDuplicateIds));
+
+  // Plain-text channels carry subject/text summaries only (no structured JSON idempotency keys)
+  assert.equal(typeof r.brief.subject, 'string');
+  assert.equal(typeof r.brief.text, 'string');
+  assert.doesNotMatch(r.brief.text, /NL:report:/);
+  assert.doesNotMatch(r.brief.text, /\|from:/);
+});
+
+test('Different operatingHours (12,000 vs 8,000) on review items produce distinct report idempotencyKeys', () => {
+  const rev12k = week({ rows: [nlRow({ priceEur: 21500, operatingHours: 12000 })] }).result;
+  const rev8k = week({ rows: [nlRow({ priceEur: 21500, operatingHours: 8000 })] }).result;
+  assert.equal(rev12k.drops.length, 0);
+  assert.equal(rev8k.drops.length, 0);
+  assert.equal(rev12k.review.length, 1);
+  assert.equal(rev8k.review.length, 1);
+  assert.equal(rev12k.review[0].operatingHours, 12000);
+  assert.equal(rev8k.review[0].operatingHours, 8000);
+  assert.notEqual(rev12k.idempotencyKey, rev8k.idempotencyKey);
+});
+
+test('Conflicting duplicates in reversed order keep deterministic representative, sorted conflictVariants and identical report idempotencyKey', () => {
+  const rows = [nlRow({ priceEur: 21500 }), nlRow({ priceEur: 19000 }), nlRow({ listingId: '99', priceEur: 16000 })];
+  const fwd = week({ rows }).result;
+  const rev = week({ rows: [...rows].reverse() }).result;
+  assert.equal(fwd.review.length, 1);
+  assert.equal(rev.review.length, 1);
+  assert.equal(fwd.review[0].priceEur, 19000);
+  assert.equal(rev.review[0].priceEur, 19000);
+  assert.deepEqual(fwd.review[0].conflictVariants.map(v => v.priceEur), [19000, 21500]);
+  assert.deepEqual(rev.review[0].conflictVariants.map(v => v.priceEur), [19000, 21500]);
+  assert.equal(fwd.idempotencyKey, rev.idempotencyKey);
+
+  // Mixed exact+conflicting copies in reversed order also remain identical
+  const mixed = [nlRow({ priceEur: 21500 }), nlRow({ priceEur: 21500 }), nlRow({ priceEur: 19000 }), nlRow({ listingId: '99', priceEur: 16000 })];
+  const mixFwd = week({ rows: mixed }).result;
+  const mixRev = week({ rows: [...mixed].reverse() }).result;
+  assert.deepEqual(mixFwd.duplicateIdsSkipped, []);
+  assert.deepEqual(mixRev.duplicateIdsSkipped, []);
+  assert.equal(mixFwd.idempotencyKey, fwd.idempotencyKey);
+  assert.equal(mixRev.idempotencyKey, fwd.idempotencyKey);
+
+  // Changing one conflicting price produces a distinct report idempotencyKey
+  const altRows = [nlRow({ priceEur: 21500 }), nlRow({ priceEur: 18500 }), nlRow({ listingId: '99', priceEur: 16000 })];
+  const alt = week({ rows: altRows }).result;
+  assert.notEqual(alt.idempotencyKey, fwd.idempotencyKey);
+});
+
+test('Newly seen listing with different year (1998 vs 2007) produces distinct report idempotencyKey', () => {
+  const y1998 = week({ rows: [nlRow(), nlRow({ listingId: 'new', year: 1998 })] }).result;
+  const y2007 = week({ rows: [nlRow(), nlRow({ listingId: 'new', year: 2007 })] }).result;
+  assert.equal(y1998.newlySeen.length, 1);
+  assert.equal(y2007.newlySeen.length, 1);
+  assert.equal(y1998.newlySeen[0].year, 1998);
+  assert.equal(y2007.newlySeen[0].year, 2007);
+  assert.notEqual(y1998.idempotencyKey, y2007.idempotencyKey);
+});
+
 let failures = 0;
 for (const [title, fn] of tests) {
   try { fn(); console.log('PASS', title); }
   catch (err) { failures++; console.error('FAIL', title, err.message); }
 }
-console.log((tests.length - failures) + '/' + tests.length + ' checks passed | ' + nodes.size + ' nodes | ' + scripts.size + ' Code scripts | HTTP mocked');
+console.log((tests.length - failures) + '/' + tests.length + ' checks passed | ' + nodes.size + ' nodes | ' + scripts.size + ' Code scripts | offline logic tests only (HTTP mocked)');
 if (failures) process.exitCode = 1;
